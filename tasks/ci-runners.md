@@ -4,7 +4,7 @@ GitHub Actions CI for the `iso-agent` repo. Un-defers the "CI / pre-push hooks r
 
 ## Context
 _Codebase facts and constraints learned during grilling._
-- Repo: https://github.com/Hbrinj/iso-agent (private). Currently has only Slice 1 of `claude-code-isolated-sandbox` merged.
+- Repo: https://github.com/Hbrinj/iso-agent (public — flipped from private 2026-05-10; see Decision 7). Currently has only Slice 1 of `claude-code-isolated-sandbox` merged.
 - Stack today: bash + Makefile + bats-core. No Docker artefacts yet (Dockerfile.sandbox lands in Slice 2).
 - Makefile already handles missing `*.bats` files gracefully — `test-unit` and `test-integration` each no-op with a "skipping" message when their dir is empty. So a workflow can safely run both jobs from day one and start producing real signal automatically when Slice 2+ adds integration tests.
 - GitHub-hosted `ubuntu-latest` runners have Docker pre-installed. No Colima needed on the runner; Colima was only the local-dev choice (Decision 2 of the parent plan).
@@ -26,7 +26,14 @@ _Resolved through grilling. Each entry references the question that produced it.
    - **Force pushes** to `main`: blocked.
    - **Deletion** of `main`: blocked.
    - **Admin override**: allowed (you are the admin; lets you hotfix if CI breaks for an unrelated reason).
-   - Configured one-time via `gh api -X PUT repos/Hbrinj/iso-agent/branches/main/protection ...` (exact payload spelled in `## Steps`). Classic Branch Protection Rule rejected vs Rulesets only because rulesets are over-spec'd for a solo repo; revisit if collaborators are added.
+   - Configured one-time via `gh api -X PUT repos/Hbrinj/iso-agent/branches/main/protection ...` (exact payload spelled in `## Steps`).
+   - **Mechanism — Classic Branch Protection Rule preferred over Rulesets**: Rulesets are over-spec'd for a solo repo (org-level scoping, conditions API, layered enforcement); Classic BPR is one PUT call to a stable endpoint and maps 1:1 to the sub-bullets above. Revisit if collaborators or org-level policy needs are added.
+   - **Repo visibility — public, flipped from private 2026-05-10** (live amendment): both Classic BPR and Rulesets endpoints return 403 "Upgrade to GitHub Pro" on free-plan **private** repos. Resolution path:
+     - **Symptom**: `gh api -X PUT repos/.../branches/main/protection` → 403; `gh api repos/.../rulesets` → same 403.
+     - **Choice**: flip visibility `private → public` (free path) over upgrading to GitHub Pro (~$4/mo).
+     - **Risk assessment**: repo contains no secrets, credentials, or proprietary IP. Public exposure is acceptable.
+     - **Rejected alternative**: Rulesets — investigated post-403; same plan-gate, no advantage at this stage.
+     - **Revisit trigger**: if private + protection becomes a hard requirement, upgrade to GitHub Pro and revert visibility. Mechanism choice (Classic BPR per above) does not change.
 8. **Concurrency cancellation — top-level `concurrency` block keyed on `workflow + ref`, `cancel-in-progress: true` (Q8)** — every PR-synchronize push fires a fresh CI run; without cancellation the old run keeps burning minutes on stale code. Group on `${{ github.workflow }}-${{ github.ref }}` so concurrent runs on different branches don't interfere; only successive pushes to the same ref cancel each other. `main` post-merge rarely sees rapid pushovers, so cancellation effectively only prunes wasted PR runs. Cancelled-run output is dead data once superseded — counter-argument of "keep going for comparison" doesn't survive practice.
 9. **Permissions — top-level `permissions: contents: read`, least privilege (Q9)** — default `GITHUB_TOKEN` has write access to contents/issues/packages/deployments by default. None of that is needed for a workflow that just runs tests + shellcheck. Two-line cost, auditable at a glance, defence-in-depth against any future supply-chain wobble in our toolchain (npm bats, shellcheck). Job-level overrides land alongside the slice that introduces a write need (e.g. a future PR-comment job).
 10. **Per-job `timeout-minutes: 10` cap (Q10)** — GitHub's default job timeout is 6 hours; a hung test, a Docker build looping on a network partition, or a stray `sleep` in a future entrypoint would burn the full budget on every fire. 10 min is generous against actual workload (lint ~5s, test-unit ~30s, test-integration ~3 min post-Slice-2) so real runs never approach the cap; only stuck runs hit it. Per-job rather than workflow-level so future heavy slices (e.g. an audit-log integration test) can lift their own cap without affecting siblings.
@@ -59,25 +66,32 @@ Open a PR (or push to an existing PR off `main`); confirm `lint`, `test-unit`, `
 
 ### 3. Configure branch protection on `main`
 
-One-time `gh api` call (Decision 7). The exact payload requires all three status checks, blocks merge commits via `required_linear_history: true`, blocks force pushes (`allow_force_pushes: false`), blocks deletion (`allow_deletions: false`), permits admin override (`enforce_admins: false`), and does not require PR reviews or conversation resolution.
+**Prerequisite — repo must be public OR on a paid GitHub plan** (Pro/Team/Enterprise). Free-plan private repos return 403 "Upgrade to GitHub Pro" on both Classic Branch Protection and Rulesets endpoints. See Decision 7's visibility note.
+
+This procedure was **performed 2026-05-10**: visibility was already flipped private→public, then this command applied. If re-running on a private+free fork, flip first via `gh repo edit <owner>/<repo> --visibility public --accept-visibility-change-consequences`.
+
+One-time `gh api` call. **Use JSON-via-stdin.** The `-F` flag form fails on three fronts (all observed live): (a) zsh globs `[]` unless quoted, so `required_status_checks.contexts[]=lint` errors out before reaching the API; (b) `-F key.subkey=value` does not aggregate into a nested object — the API reports `required_status_checks` as missing; (c) `-F key=` sends an empty string rather than null, so null-equivalent fields like `required_pull_request_reviews` and `restrictions` get rejected by the schema. JSON-via-stdin sidesteps all three.
 
 ```bash
-gh api -X PUT repos/Hbrinj/iso-agent/branches/main/protection \
-  -F required_status_checks.strict=true \
-  -F required_status_checks.contexts[]=lint \
-  -F required_status_checks.contexts[]=test-unit \
-  -F required_status_checks.contexts[]=test-integration \
-  -F enforce_admins=false \
-  -F required_pull_request_reviews= \
-  -F restrictions= \
-  -F required_linear_history=true \
-  -F allow_force_pushes=false \
-  -F allow_deletions=false \
-  -F required_conversation_resolution=false
+cat <<'EOF' | gh api -X PUT repos/Hbrinj/iso-agent/branches/main/protection --input -
+{
+  "required_status_checks": {
+    "strict": true,
+    "contexts": ["lint", "test-unit", "test-integration"]
+  },
+  "enforce_admins": false,
+  "required_pull_request_reviews": null,
+  "restrictions": null,
+  "required_linear_history": true,
+  "allow_force_pushes": false,
+  "allow_deletions": false,
+  "required_conversation_resolution": false
+}
+EOF
 ```
 
-- Files: none in repo (GitHub-side config; the canonical `gh api` invocation is recorded in the PR description so it's auditable).
-- Acceptance: `gh api repos/Hbrinj/iso-agent/branches/main/protection` returns the three required checks, `required_linear_history: true`, and the rest of the configured fields; attempting to merge a PR with any check red is blocked by GitHub.
+- Files: none in repo (GitHub-side config; the canonical invocation is recorded in this plan and the originating PR description so it's auditable).
+- Acceptance: `gh api repos/Hbrinj/iso-agent/branches/main/protection` returns the three required checks, `required_linear_history.enabled: true`, and the rest of the configured fields; attempting to merge a PR with any check red is blocked by GitHub.
 
 ### 4. Resolve the deferred CI item in `/TODO.md`
 
@@ -94,4 +108,7 @@ _Items resolved as "not this feature" during grilling. Consolidated to `/TODO.md
 _(No deferrals — every branch grilled either resolved into a Decision or was folded into another Decision's reasoning.)_
 
 ## Open Questions
-- `gh api` flag encoding for nested arrays / null-equivalent fields (`required_pull_request_reviews=`, `restrictions=`) varies across `gh` versions. Step 3 documents the canonical form; if it breaks live, capture the working invocation as an inline correction to this plan rather than a new Decision.
+
+_Convention: open items are plain bullets. Closed items are kept inline with `~~strikethrough~~` plus a **Resolved YYYY-MM-DD** note so the resolution trail stays grep-able. Move to a separate `## Resolved Questions` section if this list ever grows past ~5 closed items._
+
+- ~~`gh api` flag encoding for nested arrays / null-equivalent fields varies across `gh` versions.~~ **Resolved 2026-05-10** — observed live: the `-F` form fails on three fronts (zsh globs `[]` unless quoted; `-F key.subkey=value` does not aggregate into a nested object; `-F key=` sends empty string rather than null). Step 3 now uses JSON-via-stdin which sidesteps all three. The original concern is closed.
