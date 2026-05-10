@@ -41,10 +41,10 @@ Single file `.github/workflows/ci.yml` containing:
 
 - **Top-level**: `name: CI`, `on: { pull_request: { branches: [main] }, push: { branches: [main] }, workflow_dispatch: }` (Decision 2), `permissions: { contents: read }` (Decision 9), `concurrency: { group: ${{ github.workflow }}-${{ github.ref }}, cancel-in-progress: true }` (Decision 8).
 - **Three parallel jobs** (Decisions 1, 4) — all on `runs-on: ubuntu-24.04` (Decision 3) with `timeout-minutes: 10` (Decision 10):
-  - **`lint`** — `actions/checkout@<pinned-sha>`; run `shellcheck` on bash files under `bin/`, `lib/`, `entrypoints/`, `sandbox/`, `proxy/`, plus `*.sh` in `tests/` (excluding `*.bats`). Resolve files via shebang detection (`grep -lE '^#!.*\b(bash|sh)\b' $(git ls-files)`) or an explicit `find` pattern; `bin/iso` has no extension but is bash. shellcheck pre-installed on `ubuntu-24.04`.
+  - **`lint`** — `actions/checkout@<pinned-sha>`; run `shellcheck` on shell files enumerated via `git ls-files`. Files are matched by extension (`*.sh`, `*.bash`) or by path prefix (`bin/*`), with a shebang-detection fallback (`^#!.*\b(ba)?sh\b`) for any other tracked file. `*.bats` files are excluded (shellcheck doesn't grok bats `@test` syntax). The `git ls-files` enumeration silently handles directories that don't yet exist (`lib/`, `entrypoints/`, `sandbox/`, `proxy/` only land in later slices). shellcheck pre-installed on `ubuntu-24.04`.
   - **`test-unit`** — `actions/checkout@<pinned-sha>`; `npm install -g bats@1.13.0` (Decision 5); `make test-unit`. The Makefile's `check-bats` target verifies install path.
   - **`test-integration`** — same as `test-unit` but `make test-integration`. Currently no-ops (no `*.bats` files in `tests/integration/`); will activate when Slice 2 of `claude-code-isolated-sandbox` adds the first integration test.
-- **Forward note in YAML**: a comment block in the `test-integration` job referencing Decision 6 — Slice 2 of `claude-code-isolated-sandbox` MUST add `docker/setup-buildx-action` + `cache-to: type=gha,mode=max` + `cache-from: type=gha` keyed on `Dockerfile.sandbox` hash, so the comment shows up in the diff when that slice's PR opens.
+- **Forward note in YAML**: a comment block immediately preceding the `test-integration` job key (job-level position; YAML doesn't allow free-floating comments inside `steps:`) referencing Decision 6 — Slice 2 of `claude-code-isolated-sandbox` MUST add `docker/setup-buildx-action` + `cache-to: type=gha,mode=max` + `cache-from: type=gha` keyed on `Dockerfile.sandbox` hash, so the comment shows up in the diff when that slice's PR opens.
 - All third-party actions (`actions/checkout`) pinned by full commit SHA (not tag) per supply-chain hygiene; comment alongside each pin records the version it corresponds to.
 
 - Files: `.github/workflows/ci.yml` (CREATE).
@@ -76,8 +76,6 @@ gh api -X PUT repos/Hbrinj/iso-agent/branches/main/protection \
   -F required_conversation_resolution=false
 ```
 
-(Refine flag-encoding once tested live — `gh api` `-F` and `-f` quoting nuances bite; the canonical form lands in this step's PR.)
-
 - Files: none in repo (GitHub-side config; the canonical `gh api` invocation is recorded in the PR description so it's auditable).
 - Acceptance: `gh api repos/Hbrinj/iso-agent/branches/main/protection` returns the three required checks, `required_linear_history: true`, and the rest of the configured fields; attempting to merge a PR with any check red is blocked by GitHub.
 
@@ -96,5 +94,4 @@ _Items resolved as "not this feature" during grilling. Consolidated to `/TODO.md
 _(No deferrals — every branch grilled either resolved into a Decision or was folded into another Decision's reasoning.)_
 
 ## Open Questions
-- None. All grilled branches resolved.
-- A live verification edge-case: `gh api` flag encoding for nested arrays / null-equivalent fields (`required_pull_request_reviews=`, `restrictions=`) varies across `gh` versions. Step 3 documents the canonical form; if it breaks live, capture the working invocation as an inline correction to this plan rather than a new Decision.
+- `gh api` flag encoding for nested arrays / null-equivalent fields (`required_pull_request_reviews=`, `restrictions=`) varies across `gh` versions. Step 3 documents the canonical form; if it breaks live, capture the working invocation as an inline correction to this plan rather than a new Decision.
