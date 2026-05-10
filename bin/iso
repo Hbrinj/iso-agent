@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# iso — thin dispatcher: `iso <entrypoint> [args...]` -> entrypoints/<entrypoint>.sh
+#
+# Slice 1 stub: only argv validation is wired. Slice 21 will flesh out
+# the real dispatch (resolve script path, exec with remaining args, list
+# available entrypoints on miss). Until then we exit 2 with a usage line
+# on no args, and exit 2 with an "unknown entrypoint" line on any
+# subcommand (since no entrypoints/ dir exists yet).
+
+set -euo pipefail
+
+usage() {
+    # POSIX: write usage to stderr (fd 2) so callers piping stdout get
+    # only useful output. Exit codes follow sysexits-ish convention:
+    # 2 = misuse of shell builtins / bad invocation.
+    cat >&2 <<'EOF'
+Usage: iso <entrypoint> [args...]
+
+Dispatches to entrypoints/<entrypoint>.sh. Run inside the iso-agent
+sandbox.
+EOF
+}
+
+if [[ $# -eq 0 ]]; then
+    usage
+    exit 2
+fi
+
+# Slice 1: any subcommand is unknown because entrypoints/ does not yet
+# exist. Slice 21 replaces this branch with a real dispatch that checks
+# for entrypoints/$1.sh and execs it.
+printf 'iso: unknown entrypoint: %s\n' "$1" >&2
+exit 2

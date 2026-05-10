@@ -1,0 +1,33 @@
+# macOS
+.DS_Store
+._*
+.AppleDouble
+.LSOverride
+
+# Editor / IDE swap and project files
+*.swp
+*.swo
+*~
+.idea/
+.vscode/
+*.sublime-workspace
+*.sublime-project
+
+# Bash / shell artefacts
+*.log
+*.tmp
+
+# Local environment overrides (the tracked .env arrives in Slice 2 as a
+# template; do not ignore it wholesale — only ignore explicit local
+# override files developers create off-template).
+.env.local
+.env.*.local
+
+# bats temp directories — bats writes scratch state under TMPDIR, but
+# some CI shims drop temp files in the repo; ignore the conventional
+# names just in case.
+.bats-tmp/
+
+# Session audit logs (Decision 14: written to ~/.local/state/iso-agent
+# by default — but if a developer ever points it at the repo, ignore).
+sessions/
