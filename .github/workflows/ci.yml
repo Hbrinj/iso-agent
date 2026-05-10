@@ -55,7 +55,9 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - name: Install bats
-        run: npm install -g bats@1.13.0
+        # `npm install -g` writes under /usr/local on ubuntu-24.04 runners,
+        # which the runner user doesn't own — sudo required.
+        run: sudo npm install -g bats@1.13.0
       - name: Run unit tests
         run: make test-unit
 
@@ -70,6 +72,8 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - name: Install bats
-        run: npm install -g bats@1.13.0
+        # `npm install -g` writes under /usr/local on ubuntu-24.04 runners,
+        # which the runner user doesn't own — sudo required.
+        run: sudo npm install -g bats@1.13.0
       - name: Run integration tests
         run: make test-integration
