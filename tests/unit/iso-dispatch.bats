@@ -5,11 +5,13 @@
 # unknown entrypoint -> "unknown entrypoint" to stderr. Both must exit
 # non-zero. Slice 21 will extend this file with real dispatch tests.
 
+# `run --separate-stderr` requires bats-core 1.5+; assert before any load.
+bats_require_minimum_version 1.5.0
+
 load '../lib-test'
 
 setup() {
-    REPO_ROOT="$(cd "${BATS_TEST_DIRNAME}/../.." && pwd)"
-    ISO="${REPO_ROOT}/bin/iso"
+    ISO="$(repo_root)/bin/iso"
 }
 
 @test "iso with no args exits non-zero" {

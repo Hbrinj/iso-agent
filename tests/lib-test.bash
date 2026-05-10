@@ -6,10 +6,10 @@
 # (per Decision 17: stub `dcli`, `security`, `gh`, `git`, `claude` from
 # tests/fixtures/bin/ prepended to PATH).
 
-# Resolve the repo root from any test file. Tests load this helper, so
-# BATS_TEST_DIRNAME inside helpers expands to the loader's directory at
-# call time. Wrap in a subshell so the cd cannot leak to callers if
-# this is ever invoked outside command substitution.
+# Resolve the repo root. Anchored to this helper's own location so it is
+# correct regardless of which subdirectory the calling .bats file lives
+# in (tests/unit, tests/integration, or future siblings). Subshell guard
+# keeps the cd from leaking to callers.
 repo_root() {
-    ( cd "${BATS_TEST_DIRNAME}/.." && pwd )
+    ( cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd )
 }

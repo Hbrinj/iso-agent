@@ -16,26 +16,24 @@ TESTS_DIR := tests
 UNIT_DIR := $(TESTS_DIR)/unit
 INTEGRATION_DIR := $(TESTS_DIR)/integration
 
-.PHONY: test test-unit test-integration
+.PHONY: test test-unit test-integration check-bats
 
 test: test-unit test-integration
 
-test-unit:
+check-bats:
 	@command -v $(BATS) >/dev/null 2>&1 || { \
 		echo "error: '$(BATS)' not found on PATH. Install bats-core: brew install bats-core" >&2; \
 		exit 127; \
 	}
+
+test-unit: check-bats
 	@if compgen -G "$(UNIT_DIR)/*.bats" >/dev/null; then \
 		$(BATS) $(UNIT_DIR); \
 	else \
 		echo "no unit tests found in $(UNIT_DIR) — skipping"; \
 	fi
 
-test-integration:
-	@command -v $(BATS) >/dev/null 2>&1 || { \
-		echo "error: '$(BATS)' not found on PATH. Install bats-core: brew install bats-core" >&2; \
-		exit 127; \
-	}
+test-integration: check-bats
 	@if compgen -G "$(INTEGRATION_DIR)/*.bats" >/dev/null; then \
 		$(BATS) $(INTEGRATION_DIR); \
 	else \
