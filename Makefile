@@ -13,10 +13,11 @@ SHELL := /usr/bin/env bash
 .SHELLFLAGS := -eu -o pipefail -c
 
 # Pinned build-time versions live in .env (single source of truth, also
-# consumed by compose.yml in Slice 4). `include` makes the vars
-# available to recipes; the explicit `export` propagates them to
-# sub-make and shell invocations.
-include .env
+# consumed by compose.yml in Slice 4). `-include` (soft include) so a
+# missing .env doesn't break unrelated targets like `make test-unit` on
+# a fresh clone — the `build-sandbox` recipe asserts non-empty
+# CLAUDE_CODE_VERSION itself.
+-include .env
 export
 
 BATS ?= bats

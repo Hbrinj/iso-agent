@@ -41,14 +41,24 @@ RUN set -eux; \
         ripgrep; \
     rm -rf /var/lib/apt/lists/*
 
-# Layer 2: Node.js 20 from NodeSource. Debian's `nodejs` package ships
-# an older Node that the Claude Code CLI may not support; NodeSource's
-# setup_20.x is the upstream-recommended path and gives a modern
-# node+npm in one step. The `setup_20.x` script writes
-# /etc/apt/sources.list.d/nodesource.list and installs the signing key
-# under /etc/apt/keyrings/.
+# Layer 2: Node.js 20 from NodeSource — hardened install.
+#
+# Debian's `nodejs` package ships an older Node that the Claude Code CLI
+# may not support. We DON'T `curl … | bash` the NodeSource bootstrap
+# script: that pattern executes whatever the registry serves, with no
+# pinning. Instead, fetch NodeSource's signing key, dearmor it into a
+# keyring under /etc/apt/keyrings/, add a static repo entry that
+# explicitly references the keyring (`signed-by=…`), then apt-install.
+# Each step has bounded blast radius and the failure modes are
+# auditable.
 RUN set -eux; \
-    curl -fsSL https://deb.nodesource.com/setup_20.x | bash -; \
+    install -d -m 0755 /etc/apt/keyrings; \
+    curl -fsSL https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key \
+        | gpg --dearmor -o /etc/apt/keyrings/nodesource.gpg; \
+    chmod 0644 /etc/apt/keyrings/nodesource.gpg; \
+    echo "deb [signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_20.x nodistro main" \
+        > /etc/apt/sources.list.d/nodesource.list; \
+    apt-get update; \
     apt-get install -y --no-install-recommends nodejs; \
     rm -rf /var/lib/apt/lists/*
 
@@ -64,20 +74,24 @@ RUN set -eux; \
     npm install -g "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}"; \
     npm cache clean --force
 
-# Layer 4: non-root user, fixed UID 1000 (Decision 7). `useradd -m`
-# creates /home/claude. /work is the workspace WORKDIR — Slice 6 will
-# tmpfs-mount over it, but the dir itself must exist with claude
-# ownership so non-tmpfs runs work too.
+# Layer 4: non-root user, fixed UID **and GID** 1000 (Decision 7).
+# Pinning the GID alongside the UID matters once Slices 6+ start
+# bind-mounting host paths — UID/GID drift between image and host would
+# break ownership semantics. /work must exist + be claude-owned before
+# the later WORKDIR directive; if this step is ever removed, Docker
+# would re-create /work as root.
 RUN set -eux; \
-    useradd -m -u 1000 -s /bin/bash claude; \
+    groupadd -g 1000 claude; \
+    useradd -m -u 1000 -g 1000 -s /bin/bash claude; \
     mkdir -p /work; \
     chown claude:claude /work
 
 # Layer 5: entrypoint shim. Slice 2 keeps it a bare `exec "$@"`; later
 # slices extend it (TLS trust, secret env loading, dangerous-perms
-# flag).
-COPY sandbox/entrypoint.sh /usr/local/bin/sandbox-entrypoint.sh
-RUN chmod 0755 /usr/local/bin/sandbox-entrypoint.sh
+# flag). `--chmod=0755` on COPY (BuildKit 1.4+) bakes the perm into the
+# copy and avoids a chmod-only layer that would invalidate on every
+# entrypoint edit.
+COPY --chmod=0755 sandbox/entrypoint.sh /usr/local/bin/sandbox-entrypoint.sh
 
 WORKDIR /work
 USER claude

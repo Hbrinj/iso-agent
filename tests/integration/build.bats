@@ -20,16 +20,17 @@ load '../lib-test'
 setup_file() {
     REPO_ROOT="$(repo_root)"
     export REPO_ROOT
-    # `command -v docker` is the cheap probe; daemon liveness comes from
-    # the build itself failing fast if the engine is down.
     if ! command -v docker >/dev/null 2>&1; then
-        skip "docker not available"
+        skip "docker CLI not available"
     fi
-    # Resolve the pinned version from .env so version-match assertions
-    # don't hard-code a string and drift on every upgrade.
-    # `-f2-` (not `-f2`) preserves any future values that contain `=`
-    # — semver doesn't, but the parsing helper should be stable.
-    PINNED_VERSION="$(grep -E '^CLAUDE_CODE_VERSION=' "${REPO_ROOT}/.env" | cut -d= -f2-)"
+    if ! docker info >/dev/null 2>&1; then
+        skip "docker daemon not reachable"
+    fi
+    # Resolve the pinned version from .env via `source` rather than
+    # `grep | cut` so trailing comments / whitespace don't bite later
+    # (e.g. `CLAUDE_CODE_VERSION=2.1.138  # bump`). The subshell isolates
+    # the source so we don't pollute the bats env beyond what we export.
+    PINNED_VERSION="$(set +u; . "${REPO_ROOT}/.env"; printf '%s' "${CLAUDE_CODE_VERSION}")"
     export PINNED_VERSION
 }
 
@@ -54,38 +55,16 @@ setup() {
     [ "${output}" = "1000" ]
 }
 
-@test "git is installed" {
-    run docker run --rm iso-agent-sandbox:latest git --version
-    [ "${status}" -eq 0 ]
-}
-
-@test "gh is installed" {
-    run docker run --rm iso-agent-sandbox:latest gh --version
-    [ "${status}" -eq 0 ]
-}
-
-@test "curl is installed" {
-    run docker run --rm iso-agent-sandbox:latest curl --version
-    [ "${status}" -eq 0 ]
-}
-
-@test "jq is installed" {
-    run docker run --rm iso-agent-sandbox:latest jq --version
-    [ "${status}" -eq 0 ]
-}
-
-@test "ripgrep (rg) is installed" {
-    run docker run --rm iso-agent-sandbox:latest rg --version
-    [ "${status}" -eq 0 ]
-}
-
-@test "node is installed" {
-    run docker run --rm iso-agent-sandbox:latest node --version
-    [ "${status}" -eq 0 ]
-}
-
-@test "python3 is installed" {
-    run docker run --rm iso-agent-sandbox:latest python3 --version
+@test "lean toolkit is installed (git, gh, curl, jq, rg, node, python3)" {
+    # Collapsed from one container-spawn per tool — `docker run` startup
+    # alone was ~1s × 7 binaries on a cold cache. One shell, one loop,
+    # one assertion. Failure message names the missing binary.
+    run docker run --rm iso-agent-sandbox:latest bash -c '
+        set -e
+        for t in git gh curl jq rg node python3; do
+            command -v "$t" >/dev/null || { echo "missing: $t" >&2; exit 1; }
+        done
+    '
     [ "${status}" -eq 0 ]
 }
 

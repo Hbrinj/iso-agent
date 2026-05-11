@@ -13,11 +13,7 @@ set -euo pipefail
 
 # `exec "$@"` replaces this shell with the user's command so PID 1 is
 # the user process (clean signal delivery on `docker stop`, no shell
-# layer between the engine and the workload). When no command is
-# supplied, fall back to an interactive bash so `docker run -it
-# iso-agent-sandbox` drops the operator into a shell rather than
-# silently exiting.
-if [[ $# -eq 0 ]]; then
-    exec bash
-fi
+# layer between the engine and the workload). The Dockerfile sets
+# `CMD ["bash"]` so argv is always populated for `docker run` — no
+# defensive no-args branch needed; `exec "$@"` IS the contract.
 exec "$@"

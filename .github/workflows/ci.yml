@@ -61,14 +61,17 @@ jobs:
       - name: Run unit tests
         run: make test-unit
 
+  # Builds Dockerfile.sandbox via buildx + GHA cache before running the
+  # integration test suite (ci-runners Decision 6 — landed with Slice 2
+  # of claude-code-isolated-sandbox). `timeout-minutes: 20` lifts
+  # Decision 10's 10-min default for this one job to absorb the
+  # cold-cache image build (~6-8 min observed locally); per-job scoping
+  # is exactly what Decision 10 enables. `permissions.actions: write` is
+  # required by the `type=gha` cache backend and scoped to this job per
+  # Decision 9's least-privilege principle.
   test-integration:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    # `type=gha` cache backend writes to the GitHub Actions cache via
-    # the runner-injected ACTIONS_CACHE_URL/ACTIONS_RUNTIME_TOKEN. Those
-    # tokens require the `actions: write` permission on the job — the
-    # top-level `permissions: contents: read` block does not grant it.
-    # Scope the elevation to this job only.
     permissions:
       contents: read
       actions: write
