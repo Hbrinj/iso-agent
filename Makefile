@@ -1,8 +1,9 @@
 # iso-agent Makefile
 #
-# Slice 1 wires only the test runners. Build / upgrade-claude / rotate-ca
-# / prune-sessions / list-sessions / wipe-claude-state targets land in
-# later slices (Decision 16, slice list in tasks/claude-code-isolated-sandbox.md).
+# Slice 1 wired the test runners; Slice 2 adds `build-sandbox`. Build
+# (combined) / upgrade-claude / rotate-ca / prune-sessions /
+# list-sessions / wipe-claude-state targets land in later slices
+# (Decision 16, slice list in tasks/claude-code-isolated-sandbox.md).
 #
 # `bats-core` is a host dependency (Decision 17). Install via:
 #   brew install bats-core
@@ -11,12 +12,21 @@
 SHELL := /usr/bin/env bash
 .SHELLFLAGS := -eu -o pipefail -c
 
+# Pinned build-time versions live in .env (single source of truth, also
+# consumed by compose.yml in Slice 4). `include` makes the vars
+# available to recipes; the explicit `export` propagates them to
+# sub-make and shell invocations.
+include .env
+export
+
 BATS ?= bats
 TESTS_DIR := tests
 UNIT_DIR := $(TESTS_DIR)/unit
 INTEGRATION_DIR := $(TESTS_DIR)/integration
 
-.PHONY: test test-unit test-integration check-bats
+SANDBOX_IMAGE ?= iso-agent-sandbox:latest
+
+.PHONY: test test-unit test-integration check-bats build-sandbox
 
 test: test-unit test-integration
 
@@ -39,3 +49,19 @@ test-integration: check-bats
 	else \
 		echo "no integration tests found in $(INTEGRATION_DIR) — skipping"; \
 	fi
+
+# build-sandbox — produce iso-agent-sandbox:latest from Dockerfile.sandbox.
+#
+# CLAUDE_CODE_VERSION arrives via the `include .env` above. We assert
+# non-empty here so a corrupted or missing .env fails the build with a
+# clearer message than Docker would.
+build-sandbox:
+	@if [ -z "$(CLAUDE_CODE_VERSION)" ]; then \
+		echo "error: CLAUDE_CODE_VERSION is unset; check .env" >&2; \
+		exit 1; \
+	fi
+	docker build \
+		--build-arg CLAUDE_CODE_VERSION=$(CLAUDE_CODE_VERSION) \
+		-t $(SANDBOX_IMAGE) \
+		-f Dockerfile.sandbox \
+		.
