@@ -1,0 +1,100 @@
+# syntax=docker/dockerfile:1.7
+#
+# Dockerfile.sandbox — Claude Code isolated runtime image.
+#
+# Decision 7 (tasks/claude-code-isolated-sandbox.md):
+#   - Base: debian:bookworm-slim — glibc, no musl footguns for Node /
+#     Python prebuilt binaries Claude may reach for under
+#     --dangerously-skip-permissions.
+#   - Claude Code pinned via CLAUDE_CODE_VERSION (no default — build
+#     fails fast if not supplied; reproducibility > convenience).
+#   - User: non-root `claude`, UID 1000 — defense-in-depth against
+#     --dangerously-skip-permissions + container-escape combos.
+#   - Lean kit: git, gh, curl, ca-certificates, jq, ripgrep, node,
+#     python3. Anything else lands at runtime against the cache
+#     volumes (Slice 7).
+#
+# This image is generic and shareable. Per Decision 10 the mitmproxy
+# CA is never baked in; it arrives at runtime via a named volume and
+# the entrypoint shim trusts it on container start (wired in Slice 5).
+FROM debian:bookworm-slim
+
+# Build-arg with no default: forces the caller (Makefile / compose) to
+# supply CLAUDE_CODE_VERSION, so a typo or missing `.env` fails the
+# build instead of silently floating to `latest`.
+ARG CLAUDE_CODE_VERSION
+
+# Layer 1: base apt packages. ripgrep is `ripgrep` on Debian (`rg`
+# binary). gnupg + ca-certificates are needed to verify the NodeSource
+# repository signature in the next layer. Pin via --no-install-recommends
+# to keep the image lean (Decision 7).
+RUN set -eux; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends \
+        ca-certificates \
+        curl \
+        git \
+        gh \
+        gnupg \
+        jq \
+        python3 \
+        ripgrep; \
+    rm -rf /var/lib/apt/lists/*
+
+# Layer 2: Node.js 20 from NodeSource — hardened install.
+#
+# Debian's `nodejs` package ships an older Node that the Claude Code CLI
+# may not support. We DON'T `curl … | bash` the NodeSource bootstrap
+# script: that pattern executes whatever the registry serves, with no
+# pinning. Instead, fetch NodeSource's signing key, dearmor it into a
+# keyring under /etc/apt/keyrings/, add a static repo entry that
+# explicitly references the keyring (`signed-by=…`), then apt-install.
+# Each step has bounded blast radius and the failure modes are
+# auditable.
+RUN set -eux; \
+    install -d -m 0755 /etc/apt/keyrings; \
+    curl -fsSL https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key \
+        | gpg --dearmor -o /etc/apt/keyrings/nodesource.gpg; \
+    chmod 0644 /etc/apt/keyrings/nodesource.gpg; \
+    echo "deb [signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_20.x nodistro main" \
+        > /etc/apt/sources.list.d/nodesource.list; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends nodejs; \
+    rm -rf /var/lib/apt/lists/*
+
+# Layer 3: Claude Code, pinned. Fail loudly if CLAUDE_CODE_VERSION is
+# empty so a missing build-arg cannot silently produce a `latest`
+# image. `npm install -g` writes under /usr/local on Debian — npm's
+# global prefix is /usr/local out of the box, no `npm config` needed.
+RUN set -eux; \
+    if [ -z "${CLAUDE_CODE_VERSION:-}" ]; then \
+        echo "error: CLAUDE_CODE_VERSION build-arg is required" >&2; \
+        exit 1; \
+    fi; \
+    npm install -g "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}"; \
+    npm cache clean --force
+
+# Layer 4: non-root user, fixed UID **and GID** 1000 (Decision 7).
+# Pinning the GID alongside the UID matters once Slices 6+ start
+# bind-mounting host paths — UID/GID drift between image and host would
+# break ownership semantics. /work must exist + be claude-owned before
+# the later WORKDIR directive; if this step is ever removed, Docker
+# would re-create /work as root.
+RUN set -eux; \
+    groupadd -g 1000 claude; \
+    useradd -m -u 1000 -g 1000 -s /bin/bash claude; \
+    mkdir -p /work; \
+    chown claude:claude /work
+
+# Layer 5: entrypoint shim. Slice 2 keeps it a bare `exec "$@"`; later
+# slices extend it (TLS trust, secret env loading, dangerous-perms
+# flag). `--chmod=0755` on COPY (BuildKit 1.4+) bakes the perm into the
+# copy and avoids a chmod-only layer that would invalidate on every
+# entrypoint edit.
+COPY --chmod=0755 sandbox/entrypoint.sh /usr/local/bin/sandbox-entrypoint.sh
+
+WORKDIR /work
+USER claude
+
+ENTRYPOINT ["/usr/local/bin/sandbox-entrypoint.sh"]
+CMD ["bash"]
