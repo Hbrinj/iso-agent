@@ -61,19 +61,51 @@ jobs:
       - name: Run unit tests
         run: make test-unit
 
-  # Slice 2 of claude-code-isolated-sandbox MUST extend this job to:
-  #   - add docker/setup-buildx-action@<sha>
-  #   - build Dockerfile.sandbox with cache-to: type=gha,mode=max
-  #     and cache-from: type=gha keyed on hashFiles('Dockerfile.sandbox')
-  # See tasks/ci-runners.md Decision 6 and tasks/claude-code-isolated-sandbox.md Slice 2.
   test-integration:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 20
+    # `type=gha` cache backend writes to the GitHub Actions cache via
+    # the runner-injected ACTIONS_CACHE_URL/ACTIONS_RUNTIME_TOKEN. Those
+    # tokens require the `actions: write` permission on the job — the
+    # top-level `permissions: contents: read` block does not grant it.
+    # Scope the elevation to this job only.
+    permissions:
+      contents: read
+      actions: write
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - name: Install bats
         # `npm install -g` writes under /usr/local on ubuntu-24.04 runners,
         # which the runner user doesn't own — sudo required.
         run: sudo npm install -g bats@1.13.0
+      # Buildx is required for the GHA cache backend used in the next
+      # step. Pinned by SHA per the supply-chain hygiene used elsewhere
+      # in this workflow (the `# v3.7.1` comment is the human-readable
+      # anchor; the SHA is what GitHub Actions resolves).
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@c47758b77c9736f4b2ef4073d4d51994fabfe349 # v3.7.1
+      # Pre-build the sandbox image with the GHA cache backend so the
+      # heavy layers (apt install, NodeSource Node 20, `npm install -g
+      # @anthropic-ai/claude-code`) are persisted across runs. The cache
+      # key is implicit in `type=gha` (scoped to workflow + ref); the
+      # `--build-arg CLAUDE_CODE_VERSION` value participates in the
+      # image hash so a `make upgrade-claude` bump invalidates the
+      # `npm install -g` layer cleanly. `--load` puts the resulting
+      # image into the local Docker daemon so the bats tests' subsequent
+      # `make build-sandbox` is a no-op rebuild from local layer cache.
+      - name: Build sandbox image with GHA cache
+        shell: bash
+        run: |
+          set -euo pipefail
+          # shellcheck disable=SC1091
+          source .env
+          docker buildx build \
+            --build-arg CLAUDE_CODE_VERSION="${CLAUDE_CODE_VERSION}" \
+            --cache-to type=gha,mode=max \
+            --cache-from type=gha \
+            --load \
+            -t iso-agent-sandbox:latest \
+            -f Dockerfile.sandbox \
+            .
       - name: Run integration tests
         run: make test-integration
